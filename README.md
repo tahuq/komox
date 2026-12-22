@@ -1,101 +1,59 @@
-# komox
+# nalap
 
-Lint-style script subtag scan checks for locale identifiers, implemented in Python with zero dependencies.
+Disk image partition inspector CLI: nalap reads a raw image or device and describes its layout without mounting anything.
 
-Script subtag scan checks for locale identifiers (python, single file, no dependencies)
+## When it helps
 
+You have a 32 GB card image from a failing appliance and need to know what is on it. Or a bootable stick refuses to boot and you want to see whether the table is damaged. Mounting unknown media is risky and often fails anyway.
 
-## Links
-
-- [Releases](https://github.com/tahuq/komox/releases) and [wiki](https://github.com/tahuq/komox/wiki)
-
-## Setup
+## Usage
 
 ```sh
-pip install git+https://github.com/tahuq/komox
+nalap card.img
 ```
 
-Zero dependencies; requires Python 3.10 or newer.
-
-## Quick start
-
-```sh
-python -m komox sample.locale
+```
+table     GPT (protective MBR present, backup header OK)
+ #  start      size      type          filesystem  label
+ 1  2048       256 MiB   EFI system    vfat        BOOT
+ 2  526336     8 GiB     Linux         ext4        rootfs
+ 3  17303552   21.7 GiB  Linux         unknown
+gaps      1.0 MiB before first partition
 ```
 
-From code:
+## Checks performed
 
-```python
-from main import run
+Both copies of a GPT are read and compared by their checksums. Partitions that overlap or extend past the end of the image are reported, which is the usual sign of a copy that stopped early. Alignment to one mebibyte is verified, since misaligned partitions slow flash storage.
 
-code = run(["--apply", "sample.locale"])
-raise SystemExit(code)
-```
+For each region nalap looks for known superblocks, naming ext, XFS, Btrfs, FAT, NTFS, swap and LUKS containers. Unknown means exactly that and may indicate raw data, encryption without a header or damage.
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+## Recovering a lost table
 
-## Command-line options
+`--hunt` walks the whole image looking for filesystem superblocks and proposes a table that would contain them. It writes the proposal as a script for `sfdisk` and applies nothing. Work on a copy when you try it.
 
-| Option | Effect |
+## Install
+
+Written in Nim against the standard library. `nim c -d:release nalap.nim` yields one executable. Reading a block device needs root; reading an image file does not.
+
+## Flags
+
+| Flag | Effect |
 |---|---|
-| `--no-output` | only the exit status matters |
-| `--apply` | write fixes to a new file |
-| `--stop` | halt after the first failing check |
-| `--first N` | check only the first N locales |
+| `--json` | machine readable layout |
+| `--extract 2 out.img` | copy one partition to its own file |
+| `--sector 4096` | override the logical block size |
+| `--hex 0 512` | dump a byte range with offsets |
 
-## The problem
+## Exit status
 
-Sorting order depends on locale, not on code point order. That alone justifies a check. Add the fact that plural rules vary: some languages have six plural forms.
+0 layout consistent, 1 warnings such as misalignment, 2 damaged or missing table.
 
-## Checks
+## Safety
 
-- Number formatting swaps comma and period between locales.
-- Script subtags like zh-Hant matter more than region for Chinese.
-- BCP 47 tags use hyphens while POSIX locales use underscores.
-- Fallback chains decide what a user sees when a translation is missing.
+The input is opened read only and no option writes to it. When a drive is physically failing, image it first with a tool built for that job, because every extra read may be its last. nalap then works on the image at leisure.
 
-## Common questions
+It does not look inside filesystems, so it cannot list files or recover deleted ones. Logical volume managers and software RAID members are recognised by their signature only; assembling them is a separate task. Sector size mistakes produce nonsense offsets, so if the figures look eight times too small, try the override.
 
-**Large inputs?**
-It reads locales incrementally, so memory use stays low.
+## Reading the numbers
 
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
-
-**Does it touch the original locale identifiers?**
-Never. Fixes, if requested, go to a new file.
-
-
-## Reporting issues
-
-Please paste the exact input; most bugs are edge cases.
-
-## Reference
-
-Sorting order depends on locale, not on code point order. Plural rules vary: some languages have six plural forms. Number formatting swaps comma and period between locales. Script subtags like zh-Hant matter more than region for Chinese. BCP 47 tags use hyphens while POSIX locales use underscores. Fallback chains decide what a user sees when a translation is missing.
-
-## Example run
-
-```
-[WARN] komox locale=1 sorting order depends on locale, not on code point order
-[FIXABLE] komox locale=2 plural rules vary: some languages have six plural forms
-[OK] komox locale=3 number formatting swaps comma and period between locales
-[FIXABLE] komox locale=4 script subtags like zh-Hant matter more than region for Chin
-[OK] komox locale=5 BCP 47 tags use hyphens while POSIX locales use underscores
-[OK] komox locale=6 fallback chains decide what a user sees when a translation i
-[OK] komox locale=7 sorting order depends on locale, not on code point order
-[WARN] komox locale=8 plural rules vary: some languages have six plural forms
-[OK] komox locale=9 number formatting swaps comma and period between locales
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Unclear input is flagged rather than interpreted. Results on stdout, errors on stderr. Everything is a command-line option.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+Start and size are shown in sectors and human units so that either can be pasted into another command. To mount one partition yourself, multiply the start by the sector size and pass it as the offset option, read only. `--mount-hint` prints that line for each region without running it. For images produced on single board computers, expect a small FAT partition followed by one large Linux partition, often with a surprising amount of unallocated space at the end that a first boot was meant to claim.
